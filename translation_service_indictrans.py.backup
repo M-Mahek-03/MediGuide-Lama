@@ -1,0 +1,139 @@
+"""
+Translation service using IndicTrans2
+"""
+from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+import torch
+from config import MODELS_DIR, INDIC_TRANS_LANG_MAP
+from utils.language_detector import detect_language
+
+class TranslationService:
+    """Handle translation between English and Indian languages"""
+    
+    def __init__(self):
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        print(f"Translation service using device: {self.device}")
+        
+        # Load models lazily
+        self.indic_to_en_model = None
+        self.indic_to_en_tokenizer = None
+        self.en_to_indic_model = None
+        self.en_to_indic_tokenizer = None
+    
+    def _load_indic_to_en(self):
+        """Load Indic to English translation model"""
+        if self.indic_to_en_model is None:
+            print("Loading Indic->English translation model...")
+            model_path = MODELS_DIR / "indictrans2-indic-en"
+            self.indic_to_en_tokenizer = AutoTokenizer.from_pretrained(str(model_path))
+            self.indic_to_en_model = AutoModelForSeq2SeqLM.from_pretrained(
+                str(model_path)
+            ).to(self.device)
+    
+    def _load_en_to_indic(self):
+        """Load English to Indic translation model"""
+        if self.en_to_indic_model is None:
+            print("Loading English->Indic translation model...")
+            model_path = MODELS_DIR / "indictrans2-en-indic"
+            self.en_to_indic_tokenizer = AutoTokenizer.from_pretrained(str(model_path))
+            self.en_to_indic_model = AutoModelForSeq2SeqLM.from_pretrained(
+                str(model_path)
+            ).to(self.device)
+    
+    def translate_to_english(self, text: str, source_lang: str) -> str:
+        """
+        Translate from Indian language to English
+        
+        Args:
+            text: Input text in Indian language
+            source_lang: Source language code (e.g., 'hi', 'ta')
+            
+        Returns:
+            Translated English text
+        """
+        if source_lang == "en":
+            return text
+        
+        self._load_indic_to_en()
+        
+        # Get IndicTrans2 language code
+        indic_lang_code = INDIC_TRANS_LANG_MAP.get(source_lang)
+        if not indic_lang_code:
+            return text
+        
+        # Prepare input with language tag
+        input_text = f"{indic_lang_code} {text}"
+        
+        # Tokenize and translate
+        inputs = self.indic_to_en_tokenizer(
+            input_text,
+            return_tensors="pt",
+            padding=True,
+            truncation=True,
+            max_length=512
+        ).to(self.device)
+        
+        with torch.no_grad():
+            outputs = self.indic_to_en_model.generate(
+                **inputs,
+                max_length=512,
+                num_beams=5,
+                early_stopping=True
+            )
+        
+        translated = self.indic_to_en_tokenizer.decode(
+            outputs[0],
+            skip_special_tokens=True
+        )
+        
+        return translated
+    
+    def translate_from_english(self, text: str, target_lang: str) -> str:
+        """
+        Translate from English to Indian language
+        
+        Args:
+            text: Input text in English
+            target_lang: Target language code (e.g., 'hi', 'ta')
+            
+        Returns:
+            Translated text in target language
+        """
+        if target_lang == "en":
+            return text
+        
+        self._load_en_to_indic()
+        
+        # Get IndicTrans2 language code
+        indic_lang_code = INDIC_TRANS_LANG_MAP.get(target_lang)
+        if not indic_lang_code:
+            return text
+        
+        # Prepare input with language tag
+        input_text = f"eng_Latn {text}"
+        
+        # Tokenize and translate
+        inputs = self.en_to_indic_tokenizer(
+            input_text,
+            return_tensors="pt",
+            padding=True,
+            truncation=True,
+            max_length=512
+        ).to(self.device)
+        
+        with torch.no_grad():
+            outputs = self.en_to_indic_model.generate(
+                **inputs,
+                max_length=512,
+                num_beams=5,
+                early_stopping=True
+            )
+        
+        translated = self.en_to_indic_tokenizer.decode(
+            outputs[0],
+            skip_special_tokens=True
+        )
+        
+        return translated
+
+# Global translation service instance
+translation_service = TranslationService()
